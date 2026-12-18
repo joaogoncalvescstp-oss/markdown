@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File to Markdown Converter</title>
+<meta name="description" content="Convert Word, PDF, Excel, PowerPoint, HTML and text files to Markdown, right in your browser.">
+
+<!-- Libraries (pinned versions). Everything runs locally in the browser; files are never uploaded. -->
+<script src="https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/turndown@7.2.0/dist/turndown.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/turndown-plugin-gfm@1.0.2/dist/turndown-plugin-gfm.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --muted: #5b6470;
+    --line: #d9dee5; --accent: #0b5cad; --accent-ink: #ffffff;
+    --ok: #1f7a3d; --err: #b42318; --warn: #9a6700; --code: #f0f2f5;
+    --radius: 10px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111418; --panel: #1a1f25; --ink: #e8ebef; --muted: #9aa4b1;
+      --line: #2e3540; --accent: #5aa2ff; --accent-ink: #0b0f14;
+      --ok: #4cc27a; --err: #ff6b5e; --warn: #e0b341; --code: #232a33;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    letter-spacing: 0.01em;
+  }
+  header { padding: 28px 20px 8px; max-width: 1100px; margin: 0 auto; }
+  header h1 { margin: 0 0 4px; font-size: 1.6rem; }
+  header p { margin: 0; color: var(--muted); }
+  main { max-width: 1100px; margin: 0 auto; padding: 12px 20px 60px; }
+
+  .drop {
+    border: 2px dashed var(--line); border-radius: var(--radius); background: var(--panel);
+    padding: 34px 20px; text-align: center; cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  .drop:hover, .drop:focus-visible, .drop.over { border-color: var(--accent); outline: none; }
+  .drop.over { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+  .drop strong { font-size: 1.15rem; display: block; margin-bottom: 6px; }
+  .drop small { color: var(--muted); display: block; }
+  .formats { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+  .formats span { font-size: .8rem; padding: 2px 8px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); }
+
+  details.opts { margin: 14px 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; }
+  details.opts summary { cursor: pointer; font-weight: 600; }
+  .opt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 20px; margin-top: 10px; }
+  .opt-grid label { display: flex; gap: 8px; align-items: flex-start; }
+  .opt-grid input { margin-top: 5px; }
+
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 16px 0 10px; }
+  .toolbar .count { color: var(--muted); margin-right: auto; }
+  button {
+    font: inherit; font-size: .95rem; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); padding: 7px 14px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 14px; overflow: hidden; }
+  .card-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .card-head .name { font-weight: 600; word-break: break-all; margin-right: auto; }
+  .badge { font-size: .75rem; padding: 2px 8px; border-radius: 99px; border: 1px solid currentColor; }
+  .badge.ok { color: var(--ok); } .badge.err { color: var(--err); } .badge.busy { color: var(--muted); }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { padding: 4px 10px; font-size: .85rem; }
+  .tabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .warn { color: var(--warn); font-size: .9rem; padding: 8px 14px 0; }
+  .err-msg { color: var(--err); padding: 12px 14px; }
+  textarea.md {
+    width: 100%; min-height: 320px; border: 0; resize: vertical; padding: 14px; display: block;
+    font: 14px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--code); color: var(--ink);
+  }
+  .preview { padding: 6px 18px 14px; max-height: 520px; overflow: auto; }
+  .preview table { border-collapse: collapse; margin: 10px 0; font-size: .92rem; }
+  .preview th, .preview td { border: 1px solid var(--line); padding: 4px 8px; vertical-align: top; }
+  .preview th { background: var(--code); }
+  .preview pre { background: var(--code); padding: 10px; border-radius: 6px; overflow: auto; }
+  .preview code { background: var(--code); padding: 1px 4px; border-radius: 4px; }
+  .preview img { max-width: 100%; }
+  .stats { color: var(--muted); font-size: .85rem; padding: 6px 14px; border-top: 1px solid var(--line); }
+  footer { color: var(--muted); font-size: .85rem; text-align: center; padding: 20px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<header>
+  <h1>File → Markdown</h1>
+  <p>Convert documents to clean Markdown. Runs entirely in your browser: files are never uploaded.</p>
+</header>
+
+<main>
+  <div id="drop" class="drop" tabindex="0" role="button" aria-label="Choose files to convert, or drop them here">
+    <strong>Drop files here or click to choose</strong>
+    <small>You can add several files at once.</small>
+    <div class="formats">
+      <span>Word .docx</span><span>PDF</span><span>Excel .xlsx .xls</span><span>CSV / TSV</span>
+      <span>PowerPoint .pptx</span><span>HTML</span><span>JSON / XML</span><span>Text &amp; code</span><span>Images</span>
+    </div>
+  </div>
+  <input id="file" type="file" multiple class="sr-only"
+         accept=".docx,.pdf,.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.pptx,.html,.htm,.txt,.md,.markdown,.json,.xml,.kml,.gpx,.lsp,.js,.py,.css,.sql,.yaml,.yml,.log,.ini,.cfg,.png,.jpg,.jpeg,.gif,.webp,.svg,.bmp">
+
+  <details class="opts">
+    <summary>Options</summary>
+    <div class="opt-grid">
+      <label><input type="checkbox" id="optTitle" checked> Add file name as a top heading</label>
+      <label><input type="checkbox" id="optImages"> Embed images as base64 (bigger files)</label>
+      <label><input type="checkbox" id="optPdfPages" checked> PDF: mark page breaks</label>
+      <label><input type="checkbox" id="optPdfHeadings" checked> PDF: detect headings from font size</label>
+      <label><input type="checkbox" id="optNotes" checked> PowerPoint: include speaker notes</label>
+      <label><input type="checkbox" id="optHiddenSheets"> Excel: include hidden sheets</label>
+    </div>
+  </details>
+
+  <div class="toolbar">
+    <span class="count" id="count">No files yet.</span>
+    <button id="btnCombine" disabled>Download combined .md</button>
+    <button id="btnZip" class="primary" disabled>Download all (.zip)</button>
+    <button id="btnClear" disabled>Clear</button>
+  </div>
+
+  <div id="results" aria-live="polite"></div>
+</main>
+
+<footer>File → Markdown · Everything runs in your browser · No data leaves your device</footer>
+
+<script>
+(() => {
+  "use strict";
+
+  // ---------- setup ----------
+  if (window.pdfjsLib) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
+  }
+
+  const $ = (id) => document.getElementById(id);
+  const results = [];               // { id, file, name, md, status, warnings }
+  let nextId = 1;
+
+  const opt = () => ({
+    title: $("optTitle").checked,
+    images: $("optImages").checked,
+    pdfPages: $("optPdfPages").checked,
+    pdfHeadings: $("optPdfHeadings").checked,
+    notes: $("optNotes").checked,
+    hiddenSheets: $("optHiddenSheets").checked,
+  });
+
+  // ---------- helpers ----------
+  const extOf = (name) => (name.match(/\.([^.]+)$/) || [, ""])[1].toLowerCase();
+  const baseName = (name) => name.replace(/\.[^.]+$/, "");
+
+  function readAs(file, kind) {
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result);
+      r.onerror = () => rej(r.error || new Error("Could not read file"));
+      if (kind === "text") r.readAsText(file);
+      else if (kind === "dataurl") r.readAsDataURL(file);
+      else r.readAsArrayBuffer(file);
+    });
+  }
+
+  function cellText(v) {
+    return String(v ?? "")
+      .replace(/\r\n?/g, "\n")
+      .replace(/\|/g, "\\|")
+      .replace(/\n/g, "<br>")
+      .trim();
+  }
+
+  // rows: array of arrays. First row is header.
+  function mdTable(rows) {
+    rows = rows.map(r => r.map(cellText));
+    // trim empty trailing rows / columns
+    while (rows.length && rows[rows.length - 1].every(c => c === "")) rows.pop();
+    while (rows.length && rows[0].every(c => c === "") ) rows.shift();
+    if (!rows.length) return "";
+    let width = Math.max(...rows.map(r => r.length));
+    const colEmpty = (i) => rows.every(r => (r[i] ?? "") === "");
+    while (width > 0 && colEmpty(width - 1)) width--;
+    let start = 0;
+    while (start < width && colEmpty(start)) start++;
+    rows = rows.map(r => { const a = r.slice(start, width); while (a.length < width - start) a.push(""); return a; });
+    if (!rows[0].length) return "";
+    const head = rows[0].map((c, i) => c || `Column ${i + 1}`);
+    const out = [
+      "| " + head.join(" | ") + " |",
+      "| " + head.map(() => "---").join(" | ") + " |",
+      ...rows.slice(1).map(r => "| " + r.join(" | ") + " |"),
+    ];
+    return out.join("\n");
+  }
+
+  function makeTurndown() {
+    const td = new TurndownService({
+      headingStyle: "atx", codeBlockStyle: "fenced", bulletListMarker: "-",
+      emDelimiter: "*", strongDelimiter: "**", hr: "---",
+    });
+    if (window.turndownPluginGfm) td.use(turndownPluginGfm.gfm);
+    td.remove(["script", "style", "noscript", "iframe", "head"]);
+    // Tables that the GFM plugin can't handle (no header row) — promote the first row
+    return td;
+  }
+
+  // Ensure every table has a <thead> so the GFM plugin converts it instead of leaving HTML.
+  function normalizeTables(root) {
+    root.querySelectorAll("table").forEach(t => {
+      if (t.querySelector("thead")) return;
+      const first = t.querySelector("tr");
+      if (!first) return;
+      first.querySelectorAll("td").forEach(td => {
+        const th = document.createElement("th");
+        th.innerHTML = td.innerHTML;
+        td.replaceWith(th);
+      });
+      const thead = document.createElement("thead");
+      first.parentNode.insertBefore(thead, first);
+      thead.appendChild(first);
+    });
+    // Flatten block content inside cells (paragraphs/lists break GFM tables)
+    root.querySelectorAll("td, th").forEach(c => {
+      const parts = [];
+      c.querySelectorAll("p, li").forEach(p => parts.push(p.textContent.trim()));
+      if (parts.length > 1) c.innerHTML = parts.filter(Boolean).map(escapeHtml).join("<br>");
+      else if (parts.length === 1) c.textContent = parts[0];
+      // Protect literal pipes; restored as "\|" after conversion
+      const walker = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) n.nodeValue = n.nodeValue.replace(/\|/g, PIPE);
+    });
+  }
+  const PIPE = "\uE000";
+
+  const escapeHtml = (s) => s.replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+
+  function htmlToMd(html) {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    normalizeTables(doc.body);
+    return makeTurndown().turndown(doc.body.innerHTML).replace(/\uE000/g, "\\|");
+  }
+
+  function tidy(md) {
+    return md
+      .replace(/^(\s*)([-*+]|\d+\.) {2,}(?=\S)/gm, "$1$2 ")   // "-   item" → "- item"
+      .replace(/[ \t]+$/gm, "")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim() + "\n";
+  }
+
+  // ---------- converters ----------
+  async function fromDocx(file, o, warn) {
+    const buf = await readAs(file, "buffer");
+    let imgN = 0;
+    const options = {
+      styleMap: [
+        "p[style-name='Title'] => h1:fresh",
+        "p[style-name='Subtitle'] => h2:fresh",
+        "p[style-name='Quote'] => blockquote:fresh",
+        "p[style-name='Intense Quote'] => blockquote:fresh",
+        "r[style-name='Strong'] => strong",
+        "p[style-name='Code'] => pre:separator('\\n')",
+      ],
+      convertImage: mammoth.images.imgElement(async (image) => {
+        imgN++;
+        if (o.images) {
+          const b64 = await image.read("base64");
+          return { src: `data:${image.contentType};base64,${b64}`, alt: `image ${imgN}` };
+        }
+        return { src: `image-${imgN}`, alt: `image ${imgN}` };
+      }),
+    };
+    const r = await mammoth.convertToHtml({ arrayBuffer: buf }, options);
+    const unknown = r.messages.filter(m => m.type === "warning" && /Unrecognised|unrecognized/i.test(m.message));
+    if (unknown.length) warn(`${unknown.length} style(s) not recognised; formatting kept as plain text.`);
+    if (imgN && !o.images) warn(`${imgN} image(s) replaced with placeholders. Turn on "Embed images" to keep them.`);
+    return htmlToMd(r.value);
+  }
+
+  async function fromPdf(file, o, warn) {
+    const buf = await readAs(file, "buffer");
+    const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
+    const pages = [];
+    const sizes = {};
+    let totalChars = 0;
+
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const page = await pdf.getPage(p);
+      const tc = await page.getTextContent();
+      const items = tc.items
+        .filter(it => it.str !== undefined)
+        .map(it => ({
+          s: it.str, x: it.transform[4], y: it.transform[5],
+          h: Math.abs(it.transform[3]) || Math.hypot(it.transform[2], it.transform[3]) || it.height || 10,
+          w: it.width, eol: it.hasEOL,
+          bold: /bold|black|heavy/i.test((tc.styles[it.fontName] || {}).fontFamily || "") || /bold/i.test(it.fontName || ""),
+        }));
+
+      // group into lines by y
+      items.sort((a, b) => (b.y - a.y) || (a.x - b.x));
+      const lines = [];
+      for (const it of items) {
+        if (!it.s.trim() && !lines.length) continue;
+        const last = lines[lines.length - 1];
+        if (last && Math.abs(last.y - it.y) <= Math.max(2, it.h * 0.4)) {
+          last.items.push(it);
+        } else {
+          lines.push({ y: it.y, items: [it] });
+        }
+      }
+      const out = [];
+      for (const ln of lines) {
+        ln.items.sort((a, b) => a.x - b.x);
+        let text = "", prevEnd = null, maxH = 0, boldChars = 0, chars = 0;
+        for (const it of ln.items) {
+          if (prevEnd !== null) {
+            const gap = it.x - prevEnd;
+            if (gap > it.h * 0.15 && !text.endsWith(" ") && !it.s.startsWith(" ")) text += gap > it.h * 3 ? "   " : " ";
+          }
+          text += it.s;
+          prevEnd = it.x + it.w;
+          maxH = Math.max(maxH, it.h);
+          const n = it.s.trim().length; chars += n; if (it.bold) boldChars += n;
+        }
+        text = text.replace(/\s+$/, "");
+        if (!text.trim()) continue;
+        const size = Math.round(maxH * 2) / 2;
+        sizes[size] = (sizes[size] || 0) + text.length;
+        totalChars += text.length;
+        out.push({ text, y: ln.y, size, bold: chars > 0 && boldChars / chars > 0.6 });
+      }
+      pages.push(out);
+    }
+
+    if (totalChars === 0) {
+      warn("No text found. This PDF is probably a scan (images only). It needs OCR before it can be converted.");
+      return "";
+    }
+
+    // body font size = most common size by character count
+    const body = +Object.entries(sizes).sort((a, b) => b[1] - a[1])[0][0];
+
+    const md = [];
+    pages.forEach((lines, idx) => {
+      if (o.pdfPages && idx > 0) md.push(`<!-- Page ${idx + 1} -->`);
+      let para = [], list = [];
+      let prevY = null, prevSize = null;
+      const flushPara = () => { if (para.length) { md.push(joinPara(para)); para = []; } };
+      const flushList = () => { if (list.length) { md.push(list.join("\n")); list = []; } };
+      const flush = () => { flushPara(); flushList(); };
+
+      for (const ln of lines) {
+        const gap = prevY === null ? 0 : prevY - ln.y;
+        const lh = (prevSize || ln.size) * 1.25;
+        const t = ln.text.trim();
+
+        let heading = 0;
+        if (o.pdfHeadings && t.length < 120 && !/[.:;,]$/.test(t)) {
+          if (ln.size >= body * 1.6) heading = 1;
+          else if (ln.size >= body * 1.3) heading = 2;
+          else if (ln.size >= body * 1.12 || (ln.bold && t.length < 80 && ln.size >= body * 0.98 && gap > lh * 1.2)) heading = 3;
+        }
+        const bullet = t.match(/^([•▪◦●○■□➢➤►\-–*·])\s+(.*)$/);
+        const numbered = t.match(/^(\d{1,3}[.)])\s+(.*)$/);
+
+        if (heading) {
+          flush();
+          md.push("#".repeat(heading) + " " + t);
+        } else if (bullet) {
+          flushPara(); list.push("- " + bullet[2]);
+        } else if (numbered && (gap > lh * 1.05 || prevY === null)) {
+          flushPara(); list.push(numbered[1].replace(")", ".") + " " + numbered[2]);
+        } else if (list.length && gap <= lh * 1.3 && ln.size <= body * 1.05) {
+          list[list.length - 1] = joinPara([list[list.length - 1], t]);   // wrapped list item
+        } else {
+          flushList();
+          if (prevY !== null && gap > lh * 1.5) flushPara();
+          para.push(ln.text.includes("   ") ? t.replace(/ {3,}/g, " | ") : t);
+        }
+        prevY = ln.y; prevSize = ln.size;
+      }
+      flush();
+    });
+    return md.join("\n\n");
+  }
+
+  // join lines of a paragraph, fixing hyphenation at line ends
+  function joinPara(lines) {
+    let s = "";
+    for (const l of lines) {
+      if (!s) { s = l; continue; }
+      if (/[A-Za-z]-$/.test(s) && /^[a-z]/.test(l)) s = s.slice(0, -1) + l;
+      else s += " " + l;
+    }
+    return s;
+  }
+
+  async function fromSheet(file, o, warn, isText) {
+    let wb;
+    if (isText) {
+      const text = await readAs(file, "text");
+      const ext = extOf(file.name);
+      wb = XLSX.read(text, { type: "string", FS: ext === "tsv" ? "\t" : undefined, raw: true });
+    } else {
+      const buf = await readAs(file, "buffer");
+      wb = XLSX.read(buf, { type: "array", cellDates: true });
+    }
+    const parts = [];
+    const hidden = (wb.Workbook && wb.Workbook.Sheets) || [];
+    wb.SheetNames.forEach((name, i) => {
+      const isHidden = hidden[i] && hidden[i].Hidden;
+      if (isHidden && !o.hiddenSheets) { warn(`Skipped hidden sheet "${name}".`); return; }
+      const ws = wb.Sheets[name];
+      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "", blankrows: false });
+      const table = mdTable(rows);
+      if (!isText) parts.push(`## ${name}`);
+      parts.push(table || "_(empty sheet)_");
+      // merged cells note
+      if (ws["!merges"] && ws["!merges"].length) warn(`Sheet "${name}" has merged cells; values appear in the first cell only.`);
+    });
+    return parts.join("\n\n");
+  }
+
+  async function fromPptx(file, o, warn) {
+    const buf = await readAs(file, "buffer");
+    const zip = await JSZip.loadAsync(buf);
+    const parse = async (path) => {
+      const f = zip.file(path);
+      if (!f) return null;
+      return new DOMParser().parseFromString(await f.async("string"), "application/xml");
+    };
+
+    // slide order from presentation.xml + rels
+    let slidePaths = [];
+    const pres = await parse("ppt/presentation.xml");
+    const presRels = await parse("ppt/_rels/presentation.xml.rels");
+    if (pres && presRels) {
+      const relMap = {};
+      for (const r of presRels.getElementsByTagName("Relationship")) relMap[r.getAttribute("Id")] = r.getAttribute("Target");
+      for (const s of pres.getElementsByTagNameNS("*", "sldId")) {
+        const rid = s.getAttribute("r:id") || s.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id");
+        if (relMap[rid]) slidePaths.push("ppt/" + relMap[rid].replace(/^\/?ppt\//, "").replace(/^\.\.\//, ""));
+      }
+    }
+    if (!slidePaths.length) {
+      slidePaths = Object.keys(zip.files).filter(p => /^ppt\/slides\/slide\d+\.xml$/.test(p))
+        .sort((a, b) => +a.match(/(\d+)\.xml$/)[1] - +b.match(/(\d+)\.xml$/)[1]);
+    }
+
+    const paraText = (p) => Array.from(p.getElementsByTagNameNS("*", "t")).map(t => t.textContent).join("")
+      + "";
+    const paraTextWithBreaks = (p) => {
+      let s = "";
+      for (const n of p.getElementsByTagNameNS("*", "*")) {
+        if (n.localName === "t" && n.parentNode.localName === "r" || n.localName === "t" && n.parentNode.localName === "fld") s += n.textContent;
+        else if (n.localName === "br") s += " ";
+      }
+      return s || paraText(p);
+    };
+
+    const out = [];
+    let imgCount = 0;
+    for (let i = 0; i < slidePaths.length; i++) {
+      const path = slidePaths[i];
+      const doc = await parse(path);
+      if (!doc) continue;
+      let title = "";
+      const body = [];
+
+      // shapes in document order (sp = text shape, graphicFrame = table, pic = image)
+      const tree = doc.getElementsByTagNameNS("*", "spTree")[0];
+      const walk = (node) => {
+        for (const el of Array.from(node.children)) {
+          const ln = el.localName;
+          if (ln === "grpSp") { walk(el); continue; }
+          if (ln === "sp") {
+            const ph = el.getElementsByTagNameNS("*", "ph")[0];
+            const phType = ph ? (ph.getAttribute("type") || "body") : "";
+            const paras = Array.from(el.getElementsByTagNameNS("*", "p"))
+              .filter(p => p.namespaceURI && p.namespaceURI.includes("drawingml"));
+            const texts = paras.map(p => {
+              const pPr = p.getElementsByTagNameNS("*", "pPr")[0];
+              const lvl = pPr ? +(pPr.getAttribute("lvl") || 0) : 0;
+              return { t: paraTextWithBreaks(p).trim(), lvl };
+            }).filter(x => x.t);
+            if (!texts.length) continue;
+            if ((phType === "title" || phType === "ctrTitle") && !title) {
+              title = texts.map(x => x.t).join(" ");
+            } else if (phType === "subTitle") {
+              body.push("*" + texts.map(x => x.t).join(" ") + "*");
+            } else if (["sldNum", "dt", "ftr"].includes(phType)) {
+              // skip slide number / date / footer
+            } else if (texts.length === 1 && !ph) {
+              body.push(texts[0].t);
+            } else {
+              body.push(texts.map(x => "  ".repeat(x.lvl) + "- " + x.t).join("\n"));
+            }
+          } else if (ln === "graphicFrame") {
+            const tbl = el.getElementsByTagNameNS("*", "tbl")[0];
+            if (tbl) {
+              const rows = Array.from(tbl.getElementsByTagNameNS("*", "tr")).map(tr =>
+                Array.from(tr.getElementsByTagNameNS("*", "tc")).map(tc =>
+                  Array.from(tc.getElementsByTagNameNS("*", "p")).map(paraText).filter(Boolean).join("\n")));
+              const t = mdTable(rows);
+              if (t) body.push(t);
+            }
+          } else if (ln === "pic") {
+            imgCount++;
+            const cNv = el.getElementsByTagNameNS("*", "cNvPr")[0];
+            const alt = (cNv && (cNv.getAttribute("descr") || cNv.getAttribute("name"))) || "image";
+            body.push(`![${alt.replace(/[\[\]]/g, "")}](slide${i + 1}-image)`);
+          }
+        }
+      };
+      if (tree) walk(tree);
+
+      out.push(`## Slide ${i + 1}${title ? ": " + title : ""}`);
+      if (body.length) out.push(body.join("\n\n"));
+
+      if (o.notes) {
+        const relsPath = path.replace(/slides\/(slide\d+\.xml)$/, "slides/_rels/$1.rels");
+        const rels = await parse(relsPath);
+        if (rels) {
+          const nrel = Array.from(rels.getElementsByTagName("Relationship")).find(r => /notesSlide/.test(r.getAttribute("Type")));
+          if (nrel) {
+            const npath = "ppt/" + nrel.getAttribute("Target").replace(/^\.\.\//, "");
+            const ndoc = await parse(npath);
+            if (ndoc) {
+              const notes = [];
+              for (const sp of ndoc.getElementsByTagNameNS("*", "sp")) {
+                const ph = sp.getElementsByTagNameNS("*", "ph")[0];
+                if (!ph || ph.getAttribute("type") !== "body") continue;
+                for (const p of sp.getElementsByTagNameNS("*", "p")) {
+                  if (!p.namespaceURI || !p.namespaceURI.includes("drawingml")) continue;
+                  const t = paraTextWithBreaks(p).trim(); if (t) notes.push(t);
+                }
+              }
+              if (notes.length) out.push("> **Notes:** " + notes.join("\n> "));
+            }
+          }
+        }
+      }
+    }
+    if (imgCount) warn(`${imgCount} picture(s) shown as placeholders.`);
+    return out.join("\n\n");
+  }
+
+  async function fromHtml(file) {
+    return htmlToMd(await readAs(file, "text"));
+  }
+
+  const CODE_LANG = { json: "json", xml: "xml", kml: "xml", gpx: "xml", lsp: "lisp", js: "javascript", py: "python",
+    css: "css", sql: "sql", yaml: "yaml", yml: "yaml", ini: "ini", cfg: "ini", log: "" };
+
+  async function fromText(file) {
+    const ext = extOf(file.name);
+    let text = await readAs(file, "text");
+    if (ext === "md" || ext === "markdown" || ext === "txt") return text;
+    if (ext === "json") { try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* keep as is */ } }
+    const fence = text.includes("```") ? "````" : "```";
+    return `${fence}${CODE_LANG[ext] ?? ""}\n${text.replace(/\s+$/, "")}\n${fence}`;
+  }
+
+  async function fromImage(file, o, warn) {
+    if (o.images) return `![${baseName(file.name)}](${await readAs(file, "dataurl")})`;
+    warn("Images contain no text to extract. Turn on \"Embed images\" to include the picture itself.");
+    return `![${baseName(file.name)}](${file.name})`;
+  }
+
+  async function convert(file, o) {
+    const warnings = [];
+    const warn = (m) => warnings.push(m);
+    const ext = extOf(file.name);
+    let md;
+    if (ext === "docx") md = await fromDocx(file, o, warn);
+    else if (ext === "pdf") md = await fromPdf(file, o, warn);
+    else if (["xlsx", "xlsm", "xls", "ods"].includes(ext)) md = await fromSheet(file, o, warn, false);
+    else if (["csv", "tsv"].includes(ext)) md = await fromSheet(file, o, warn, true);
+    else if (ext === "pptx") md = await fromPptx(file, o, warn);
+    else if (["html", "htm"].includes(ext)) md = await fromHtml(file);
+    else if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"].includes(ext)) md = await fromImage(file, o, warn);
+    else if (ext === "doc" || ext === "ppt") throw new Error(`Old .${ext} format isn't supported. Save it as .${ext}x first.`);
+    else md = await fromText(file);
+
+    if (o.title && md.trim() && !/^#\s/.test(md.trim())) md = `# ${baseName(file.name)}\n\n${md}`;
+    return { md: tidy(md), warnings };
+  }
+
+  // ---------- UI ----------
+  function render() {
+    const host = $("results");
+    const done = results.filter(r => r.status === "ok");
+    $("count").textContent = results.length
+      ? `${results.length} file(s) · ${done.length} converted`
+      : "No files yet.";
+    $("btnZip").disabled = $("btnCombine").disabled = done.length === 0;
+    $("btnClear").disabled = results.length === 0;
+
+    for (const r of results) {
+      let card = document.getElementById("card-" + r.id);
+      if (!card) {
+        card = document.createElement("section");
+        card.className = "card"; card.id = "card-" + r.id;
+        host.appendChild(card);
+      }
+      if (card.dataset.state === r.status + r.version) continue;
+      card.dataset.state = r.status + r.version;
+
+      const badge = r.status === "ok" ? '<span class="badge ok">Converted</span>'
+        : r.status === "err" ? '<span class="badge err">Failed</span>'
+        : '<span class="badge busy">Converting…</span>';
+      const mdName = baseName(r.name) + ".md";
+
+      card.innerHTML = `
+        <div class="card-head">
+          <span class="name"></span>${badge}
+          ${r.status === "ok" ? `
+            <div class="tabs" role="group" aria-label="View">
+              <button data-view="preview" aria-pressed="true">Preview</button>
+              <button data-view="md" aria-pressed="false">Markdown</button>
+            </div>
+            <button data-act="copy">Copy</button>
+            <button data-act="dl" class="primary">Download .md</button>` : ""}
+          <button data-act="remove" aria-label="Remove">✕</button>
+        </div>`;
+      card.querySelector(".name").textContent = r.name;
+
+      if (r.warnings && r.warnings.length) {
+        const w = document.createElement("div"); w.className = "warn";
+        w.textContent = "⚠ " + r.warnings.join("  ⚠ ");
+        card.appendChild(w);
+      }
+      if (r.status === "err") {
+        const e = document.createElement("div"); e.className = "err-msg"; e.textContent = r.error;
+        card.appendChild(e);
+      }
+      if (r.status === "ok") {
+        const pv = document.createElement("div"); pv.className = "preview";
+        pv.innerHTML = DOMPurify.sanitize(marked.parse(r.md, { gfm: true }));
+        const ta = document.createElement("textarea"); ta.className = "md"; ta.value = r.md; ta.hidden = true;
+        ta.spellcheck = false; ta.setAttribute("aria-label", "Markdown output (editable)");
+        ta.addEventListener("input", () => { r.md = ta.value; r.edited = true; });
+        const st = document.createElement("div"); st.className = "stats";
+        const words = (r.md.match(/\S+/g) || []).length;
+        st.textContent = `${words.toLocaleString()} words · ${r.md.length.toLocaleString()} characters · ${(r.ms / 1000).toFixed(1)} s`;
+        card.append(pv, ta, st);
+
+        card.querySelectorAll("[data-view]").forEach(b => b.onclick = () => {
+          const showMd = b.dataset.view === "md";
+          if (!showMd && r.edited) { pv.innerHTML = DOMPurify.sanitize(marked.parse(r.md, { gfm: true })); r.edited = false; }
+          ta.hidden = !showMd; pv.hidden = showMd;
+          card.querySelectorAll("[data-view]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+        });
+        card.querySelector('[data-act="copy"]').onclick = async (ev) => {
+          try { await navigator.clipboard.writeText(r.md); }
+          catch { ta.hidden = false; ta.select(); document.execCommand("copy"); }
+          ev.target.textContent = "Copied ✓"; setTimeout(() => ev.target.textContent = "Copy", 1500);
+        };
+        card.querySelector('[data-act="dl"]').onclick = () => download(new Blob([r.md], { type: "text/markdown" }), mdName);
+      }
+      card.querySelector('[data-act="remove"]').onclick = () => {
+        results.splice(results.indexOf(r), 1); card.remove(); render();
+      };
+    }
+  }
+
+  function download(blob, name) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+
+  function uniqueNames(list) {
+    const seen = {};
+    return list.map(r => {
+      let n = baseName(r.name) + ".md";
+      if (seen[n]) n = baseName(r.name) + ` (${++seen[n]}).md`; else seen[n] = 1;
+      return n;
+    });
+  }
+
+  async function addFiles(files) {
+    const o = opt();
+    const batch = Array.from(files).map(f => ({ id: nextId++, file: f, name: f.name, status: "busy", version: 0 }));
+    results.push(...batch);
+    render();
+    for (const r of batch) {
+      const t0 = performance.now();
+      try {
+        const { md, warnings } = await convert(r.file, o);
+        Object.assign(r, { md, warnings, status: "ok" });
+      } catch (e) {
+        console.error(e);
+        Object.assign(r, { status: "err", error: "Could not convert: " + (e && e.message ? e.message : e) });
+      }
+      r.ms = performance.now() - t0; r.version++;
+      render();
+    }
+  }
+
+  // drop zone
+  const drop = $("drop"), input = $("file");
+  drop.addEventListener("click", () => input.click());
+  drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
+  input.addEventListener("change", () => { if (input.files.length) addFiles(input.files); input.value = ""; });
+  ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
+  // allow dropping anywhere on the page
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("drop", (e) => { e.preventDefault(); if (e.target !== drop && !drop.contains(e.target) && e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
+
+  $("btnZip").onclick = async () => {
+    const done = results.filter(r => r.status === "ok");
+    const names = uniqueNames(done);
+    const zip = new JSZip();
+    done.forEach((r, i) => zip.file(names[i], r.md));
+    download(await zip.generateAsync({ type: "blob" }), "markdown-files.zip");
+  };
+  $("btnCombine").onclick = () => {
+    const done = results.filter(r => r.status === "ok");
+    const md = done.map(r => r.md.trim()).join("\n\n---\n\n") + "\n";
+    download(new Blob([md], { type: "text/markdown" }), "combined.md");
+  };
+  $("btnClear").onclick = () => { results.length = 0; $("results").innerHTML = ""; render(); };
+
+  // missing library check
+  const missing = [["mammoth", "Word"], ["TurndownService", "HTML/Word"], ["XLSX", "Excel/CSV"], ["JSZip", "PowerPoint"],
+    ["pdfjsLib", "PDF"], ["marked", "preview"], ["DOMPurify", "preview"]].filter(([g]) => !window[g]);
+  if (missing.length) {
+    const w = document.createElement("p"); w.className = "warn";
+    w.textContent = "Some libraries failed to load (check your internet connection): " + missing.map(m => m[1]).join(", ");
+    $("results").before(w);
+  }
+
+  // expose for automated testing
+  window.__convert = (file) => convert(file, opt());
+})();
+</script>
+</body>
+</html>
